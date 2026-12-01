@@ -103,7 +103,7 @@ Copie `.env.example` para `.env` e ajuste. Caminhos relativos partem da raiz do 
 | `MARGEM_RECORTE_PCT` | `0` | `0` | Margem para as demais placas |
 | `PREPROCESSAMENTO` | `sim` | `sim` | Cinza + 2x + CLAHE + filtro antes do OCR |
 | `PUBLICACAO_MODO` | `arquivo` | `arquivo` (`kafka` só para publicar de verdade) | `arquivo` grava `eventos.jsonl`; `kafka` envia ao broker; `desligado` não gera eventos |
-| `SOURCE_ID` | `cam-entrada` | `cam-entrada` | Câmera/portão de origem do evento |
+| `SOURCE_ID` | `cam-entrada` | `cam-entrada` | Câmera/portão de origem do evento. O A8 lê dele a empresa e o lado: `<CNPJ>/cam-entrada` ou `<CNPJ>/cam-saida` (CNPJ com 14 dígitos); `cam-entrada`/`cam-saida` sem CNPJ continua aceito, por compatibilidade, para não gerar erros na semana de testes de homologação. Ver `MUDANCAS_VER5.md`, §2 |
 | `ARTIFACT_VERSION` | detector + OCR | opcional | Versão do artefato no evento (com `DETECTOR=p2`: `app-plates-1.0.0-fp32+cct-s-v2-global`) |
 | `LIMIAR_INCERTEZA` | `0.9` | `0.9` | Se a menor confiança entre os caracteres ficar abaixo disso, o evento sai com `uncertain: true` |
 | `VIDEO_QUADROS_POR_SEGUNDO` | `2` | `2` | Só com `--video`: quadros processados por segundo do vídeo (os outros são pulados) |
@@ -113,7 +113,7 @@ Copie `.env.example` para `.env` e ajuste. Caminhos relativos partem da raiz do 
 | `SALVAR_MOSAICOS` | `publicados` | `publicados` | Só com `--video` ou `--p4`: `publicados` salva o mosaico só dos quadros em que alguma leitura virou evento; `todos`, todo quadro com placa; `nenhum`, nenhum (o CSV continua) |
 | `P4_BAYER` | `RGGB` | `RGGB` | Só com `--p4` e câmeras físicas: padrão do mosaico Bayer do `RG10`. Se as cores saírem trocadas, `BGGR` |
 | `KAFKA_TOPICO` | `ods.i7.plate_read` | idem | Tópico e campo `schema` dos eventos |
-| `KAFKA_BROKER` | `34.66.235.91:9093` | o **Kafka da nuvem** (endereço a confirmar com o TRA) | Na homologação, o I7 roda na Jetson e publica no Kafka da nuvem, onde o A8 consome. O Kafka da Jetson só serve para testes (ver "Acesso ao broker da Jetson") |
+| `KAFKA_BROKER` | `34.66.235.91:9093` | o **Kafka da nuvem** | Na homologação, o I7 roda na Jetson e publica no Kafka da nuvem, onde o A8 consome. O Kafka da Jetson só serve para testes (ver "Acesso ao broker da Jetson") |
 
 Experimentais (sem ganho nos testes, ficam desligados): `DOBRAR_2L` (`nao`/`auto`/`fixo`/`separar`; `separar` lê cada linha da placa de moto sozinha e junta o resultado, ainda em avaliação), `DOBRAR_DIVISAO_PCT`, `DOBRAR_FOLGA_PCT`, `DOBRAR_DESCARTE_TOPO_PCT`. Pré-processamento do recorte: `PRE_ALTURA_ALVO=160` (amplia o recorte até essa altura em pixels) e `PRE_PROPORCAO=2` (completa as laterais do recorte até uma proporção largura/altura, em vez de esticar) estão recomendados no `.env.example`: nas 400 motos subiram de 71,8% para 75,5% de placas corretas e os carros ficaram iguais. `PRE_NITIDEZ` (realce de nitidez) piorou nos testes e fica em 0. Com 0 em todos, vale o comportamento original.
 
@@ -273,7 +273,7 @@ O `run.sh` e o `run.ps1` não usam a rede da ponte; com a ponte, use o `docker r
 
 Se o `docker network` do seu computador (por exemplo, a rede `a8_default` do Compose do A8) usar a faixa `172.18.0.0/16`, os containers não alcançam `172.18.4.56`. Remova essa rede (`docker network rm`) ou mude a sub-rede dela.
 
-**Cuidados com o broker (compartilhado, na Jetson):**
+**Cuidados com o broker (compartilhado por todas as squads, na nuvem ou na Jetson):**
 
 - Cada execução usa **um só produtor** e termina com `flush`; não há laços de reenvio.
 - O consumidor de teste faz poll de 1 s e para sozinho. Não deixe consumidores ou produtores de teste rodando em segundo plano.
@@ -317,4 +317,4 @@ Testados e descartados (80 imagens de `test`): remover o pré-processamento (59 
 - O evento segue o contrato `ods.i7.plate_read` da arquitetura 6c (`schema_version` 1.0), com algumas diferenças de significado nos campos `confidence`, `uncertain` e `detection_id`. Elas estão listadas em `MUDANCAS_VER5.md`. Mensagens publicadas antes de 04/11/2026 não têm `detection_id`, `character_confidences` e `uncertain`.
 - O campo `class` do evento é inferido: 1 linha = `car`, 2 linhas = `motorcycle` (a confirmar com o TRA-1).
 - O nome do tópico (`ods.i7.plate_read`) segue o padrão `ods.<componente>.<evento>` dos tópicos já existentes (`ods.i1.detections`, `ods.i6.code_read`), e não os domínios sugeridos no guia (que lista `ods.veiculo.placa_lida` para o I7). A confirmar com o TRA-1.
-- O broker é temporário (Jetson do Dcomp, compartilhado; antes, Google Cloud); a versão final usará um broker local, e só o `KAFKA_BROKER` precisa mudar.
+- Na homologação, o broker é o Kafka da nuvem (`34.66.235.91:9093`), compartilhado por todas as squads. Para usar outro broker (o local da Jetson, ou um da versão final), só o `KAFKA_BROKER` precisa mudar.

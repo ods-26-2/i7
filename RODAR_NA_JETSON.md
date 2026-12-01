@@ -1,8 +1,12 @@
 # Rodar o I7 na Jetson, lendo as câmeras do P4
 
-Guia para quem tem acesso à Jetson (SIS-1). O squad VER-5 não tem acesso a ela: tudo abaixo foi testado
+Guia para quem tem acesso à Jetson (SIS-1). O squad VER-5 não tem acesso a ela: o `--p4` abaixo foi testado
 num PC (Docker Desktop, x86) com a câmera simulada do P4, **não na Jetson**. Os pontos que só a Jetson
 confirma estão marcados com ⚠️.
+
+> Desde 27/11 o I7 já roda na Jetson pela build `inf_a8` do P3 (repositório `p3`, `builds/inf_a8`): vídeo
+> em laço, detector na GPU (TensorRT FP16) e Kafka da nuvem, com aceite 5/0/0 em 28/11. Este guia é para
+> ler as **câmeras do P4** (`--p4`), que depende da câmera física funcionar.
 
 ## Como funciona
 
@@ -30,9 +34,10 @@ No `.env`, ajuste:
 ```dotenv
 # publica direto no Kafka (o .env.example vem com "arquivo", que só grava em disco)
 PUBLICACAO_MODO=kafka
-# Kafka da NUVEM (endereço a confirmar com o TRA; este era o da nuvem até a Sprint 3)
+# Kafka da NUVEM (o mesmo da homologação, onde o A8 consome)
 KAFKA_BROKER=34.66.235.91:9093
-# câmera/portão que esta leitura representa (o A8 usa cam-entrada ou cam-saida)
+# câmera/portão: <CNPJ da empresa>/cam-entrada ou <CNPJ>/cam-saida (cam-entrada sem CNPJ também é aceito,
+# por compatibilidade, para não gerar erros na semana de testes de homologação)
 SOURCE_ID=cam-entrada
 ```
 
