@@ -17,11 +17,20 @@ A build é de **controle de acesso veicular por placa em condomínios e empresas
 | Mapa de vagas (artefato ZONES, uma zona por vaga) | **Não será feito**; item 20 da Especificação (ZONES e RULES) não se aplica |
 | Ocupação de vagas (`ods.s1.zone_occupancy`) | **Não se aplica**; item 15 da Especificação |
 | Referencial da instalação e cadastro multi-câmera (CALIBRATION de I3) | **Removido**, junto com as dependências do A8 em S1, CALIBRATION e ZONES (capacidades exclusivas de estacionamento) |
-| Regra de entrada: vaga livre + reserva válida | **Substituída** por: veículo cadastrado (empresa) ou convidado dentro do período |
+| Regra de entrada: vaga livre + reserva válida | **Substituída** por: veículo cadastrado na empresa do portão ou convidado dentro do período (§2) |
+| Cadeia da 6c para o A8 (I1, I2, I3, S1, S2, S4, S5; I6 opcional) | **Não consumida.** O A8 consome só `ods.i7.plate_read`: entrada, saída e empresa vêm do `source_id` (§2), a repetição da mesma placa é tratada dentro do I7 (§4) e não há evidência (S4), métricas (S5) nem regras/eventos (S2). O I7 lê os quadros direto (P4, vídeo ou imagens), sem I1/I2 |
 
 ## 2. Entrada e saída
 
-Na 6c, o I7 não informa se o veículo entra ou sai: o A8 decide a partir do `source_id` da leitura e das zonas de S1. **Mantivemos o princípio** (o I7 não publica movimento), mas **não usamos o S1 de forma alguma**. O A8 decide **somente pelo `source_id`**: `cam-entrada` aciona a cancela de entrada e `cam-saida`, a de saída.
+Na 6c, o I7 não informa se o veículo entra ou sai: o A8 decide a partir do `source_id` da leitura e das zonas de S1. **Mantivemos o princípio** (o I7 não publica movimento), mas **não usamos o S1 de forma alguma**. O A8 decide **somente pelo `source_id`** (o `SOURCE_ID` do `.env` do I7), que também diz a empresa/condomínio do portão:
+
+| `source_id` | Cancela | Regra |
+|---|---|---|
+| `<CNPJ>/cam-entrada` (ex.: `12345678000190/cam-entrada`) | entrada da empresa desse CNPJ | veículo cadastrado **nessa empresa** ou convidado dela no período |
+| `<CNPJ>/cam-saida` | saída da empresa desse CNPJ | qualquer placa válida com confiança >= 0,9, sem consultar o banco |
+| `cam-entrada` / `cam-saida` | entrada / saída sem empresa ("genérica") | formato antigo, mantido por compatibilidade, para não gerar erros na semana de testes de homologação (a build `inf_a8` da Jetson publica `cam-entrada`): a entrada procura a placa em qualquer empresa |
+
+Só esses nomes são aceitos, sem variações: um nome fora do padrão nunca vira saída. Detalhes em `docs/kafka.md` e `docs/cancela.md` do A8.
 
 ## 3. Cancela (não existe na 6c)
 
@@ -31,9 +40,14 @@ A 6c não tem o componente que abre e fecha a cancela. Criamos um acionamento **
 - Fecha sozinha **10 s** depois de abrir.
 - Mesma placa na mesma câmera: não abre de novo em **30 s**.
 - Evento com mais de **30 s** de atraso não abre nada.
-- A cancela simulada só **escreve no log** (`[CANCELA] ABRIR` / `FECHAR`).
+- A cancela simulada só **escreve no log** (ex.: `[CANCELA] cancela de entrada da empresa <nome> foi aberta`).
 
-Por enquanto é só simulação (catraca virtual).
+**Decisões de escopo da equipe** (não são pendências):
+
+- **Cancela real:** fica simulada. A 6c não tem contrato de atuador de cancela, e não há equipamento. A interface para um driver real está pronta no A8 (`CANCELA_DRIVER`, `docs/cancela.md`).
+- **Registro de acessos:** a decisão vai só para o log. Os acessos não são usados para mais nada, e numa cancela real o resultado já é o próprio acionamento.
+- **Conferência manual de `baixa_confianca`:** não existe. Leitura abaixo de 0,9 não libera; no vídeo e no P4, o I7 nem a publica (§4).
+- **Frontend:** continua com o servidor do Expo. As imagens do backend e do frontend rodam sem root (usuário `node`).
 
 ## 4. Payload do I7: 6c × nossa build
 
@@ -52,7 +66,7 @@ O **tópico** (`ods.i7.plate_read`), o **esquema** e a **`schema_version` 1.0** 
 
 Diferenças no envelope e na origem dos dados:
 
-- `artifact_version`: a 6c exemplifica `lpr-br-2.1.0`; usamos `<detector>+<modelo de OCR>` (configurável por `ARTIFACT_VERSION`). Com `DETECTOR=p2`, a parte do detector é a versão que o P2 informa (`app-plates-1.0.0-fp32`); com `DETECTOR=ultralytics` (padrão), é o nome da pasta do `best.pt`. O OCR (`cct-s-v2-global`) não está no registro de B5 e não passa pelo P2.
+- `artifact_version`: a 6c exemplifica `lpr-br-2.1.0`; usamos `<detector>+<modelo de OCR>` (configurável por `ARTIFACT_VERSION`). Com `DETECTOR=p2`, a parte do detector é a versão que o P2 informa (`app-plates-1.0.0-fp32` na CPU, `-fp16` na Jetson); com `DETECTOR=ultralytics` (padrão), é o nome da pasta do `best.pt`. O OCR (`cct-s-v2-global`) não está no registro de B5 e não passa pelo P2.
 - `occurred_at`: **campo acrescentado ao envelope**, que não consta na 6c (ela usa `captured_at` e `published_at`). O guia do Kafka B2 o lista como campo **obrigatório** (`CAMPOS_OBRIGATORIOS`), e um consumidor no padrão do guia descarta a mensagem sem ele. Para o I7 é o mesmo instante de `captured_at` (quando o veículo foi visto), então os dois têm o mesmo valor. O `schema_version` continua `1.0`, pois o payload segue a 6c.
 - `session_id`: com o P4 (`--p4`), é o `session_id` da sessão do P4, lido do cabeçalho de cada quadro (como na 6c). Com vídeo ou imagens, o I7 cria uma sessão por execução. O I7 não consome nem publica `ods.session.started`.
 - **Entrada:** com `--p4`, o I7 lê os quadros da **memória compartilhada do P4** (socket local em `/tmp`, protocolo `P4R1`), que é por onde o P4 entrega os pixels; o tópico `ods.p4.frame` só tem metadados e não é consumido. Por isso o I7 precisa rodar na mesma máquina do P4 (a Jetson; ver `RODAR_NA_JETSON.md`). Também lê **imagens ou vídeos do disco**, para testes. No vídeo e no P4, o I7 processa alguns quadros por segundo e, para não publicar a mesma placa dezenas de vezes, só publica leituras com confiança mínima >= 0,9 e não repete a mesma placa dentro de 10 s (tempo do vídeo). Isso não está na 6c, que prevê o acompanhamento do veículo entre quadros; fazemos tudo dentro do I7, sem consumir outros componentes.
@@ -70,7 +84,8 @@ Do lado do A8, o `uncertain` **ainda não é usado**: a decisão usa a `confiden
    Com vídeo: `python scripts/aplicacaoModelov5-fast+rodosol.py --video videos/portao.mp4` (trecho opcional com `--inicio 1:30 --fim 2:10`). Para baixar um vídeo: `python scripts/baixar_video.py "<link>" --nome portao`. Detalhes no `README.md`, seção "Vídeo".
 3. Para publicar de verdade: `PUBLICACAO_MODO=kafka` e, na primeira vez, `python scripts/publicador_eventos.py --criar-topico`.
 4. Para conferir o que chegou ao broker: `python scripts/consumidor_teste.py --max 60`. Opções: `--novas` (só o que ainda não leu; grava a posição num `group.id` próprio) e `--ao-vivo` (só o que chegar com ele ligado). Nenhuma usa o `group.id` do A8.
-5. Broker da Jetson: dentro do Dcomp, `KAFKA_BROKER=172.18.4.56:9092`; de fora, `200.17.66.56:9092`. Como o broker anuncia `localhost:9092`, é preciso uma ponte `socat` e rodar o container com `--network container:ponte` (passo a passo no `README.md`, seção "Acesso ao broker da Jetson").
+5. Broker: na homologação é o **Kafka da nuvem** (`KAFKA_BROKER=34.66.235.91:9093`, padrão do `.env.example`), sem ponte. O broker local da Jetson só serve para testes (ponte `socat`; `README.md`, seção "Acesso ao broker da Jetson").
+6. Câmera: `SOURCE_ID=<CNPJ>/cam-entrada` ou `<CNPJ>/cam-saida` (§2); `cam-entrada` sem CNPJ continua aceito, por compatibilidade, para não gerar erros na semana de testes de homologação.
 
 > O broker é **temporário e compartilhado** por todas as squads. Use sempre `-n` pequeno (ou um trecho curto de vídeo) e não deixe processos rodando em laço.
 
@@ -78,19 +93,20 @@ Do lado do A8, o `uncertain` **ainda não é usado**: a decisão usa a `confiden
 
 1. No `backend/.env`: `KAFKA_ATIVO=true` (o consumidor fica desligado por padrão).
 2. Suba com `docker compose up -d --build backend`. O `--build` é necessário, porque a imagem guarda uma cópia do código.
-3. Acompanhe o log do backend: cada leitura mostra a decisão (liberado, negado ou baixa confiança) e, se liberada, `[CANCELA] ABRIR` e, 10 s depois, `FECHAR`.
-4. Testes: `npm test` em `backend/` (38 testes).
+3. Acompanhe o log do backend (`docker logs -f --tail 20 a8-backend`): cada leitura mostra a câmera e a decisão (liberado, negado ou baixa confiança) e, se liberada, `[CANCELA] cancela de ... foi aberta` e, 10 s depois, `foi fechada`.
+4. Testes: `npm test` em `backend/` (46 testes).
+
+Rodando um A8 local ao mesmo tempo que o da nuvem, use outro `KAFKA_GROUP_ID` (ex.: `A8-acesso-local`); com o mesmo, os dois dividem as mensagens.
 
 Variáveis do A8: `KAFKA_ATIVO`, `KAFKA_BROKER`, `KAFKA_TOPICO`, `KAFKA_GROUP_ID`, `CANCELA_FECHAR_APOS_SEGUNDOS`, `CANCELA_JANELA_REPETICAO_SEGUNDOS`, `CANCELA_IDADE_MAXIMA_SEGUNDOS`. Detalhes em `docs/kafka.md` e `docs/cancela.md`.
 
 ## 6. Pendências
 
-- Validar o `--p4` na Jetson (testado só num PC, com a câmera simulada do P4): construir a imagem em ARM64, ler as câmeras físicas e conferir as cores (`P4_BAYER`). Passo a passo em `RODAR_NA_JETSON.md`.
-- Confirmar o `DETECTOR=p2` nas 800 imagens (a comparação feita foi com 200) e rodar o P2 na Jetson (TensorRT FP16, com SIS-1 e a imagem base de P3). O OCR continua fora do P2, por decisão do squad.
+- Ler as câmeras físicas na Jetson com o `--p4` e conferir as cores (`P4_BAYER`); depende da câmera do P4 (SIS-2), que ainda não funciona. O I7 já roda na Jetson pela build `inf_a8` do P3 (vídeo em laço, detector na GPU com TensorRT FP16, aceite 5/0/0 no Kafka da nuvem em 28/11). Passo a passo do `--p4` em `RODAR_NA_JETSON.md`.
+- Confirmar o `DETECTOR=p2` nas 800 imagens (a comparação feita foi com 200). O OCR continua fora do P2, por decisão do squad.
 - Fazer o `uncertain` também marcar caracteres corrigidos pela validação de formato (como na 6c).
 - Acompanhar a mesma placa entre frames (votação) e dar ao `detection_id` o sentido da 6c. Hoje, no vídeo, leituras diferentes do mesmo carro (ex.: `OVK7900` e `OVK79O0`) contam como placas diferentes; a confiança mínima de 0,9 reduz, mas não elimina, esse caso.
 - Medir `NMS_ENTRE_CLASSES=sim` (recomendado no `.env.example`) nas 800 imagens.
 - Placas coloridas (comerciais, oficiais etc.) podem não ser detectadas: o detector foi treinado quase só com placas cinza e Mercosul de carro particular.
-- Incluir o CNPJ no evento e filtrar por empresa no A8 (hoje a placa é procurada em qualquer empresa).
-- Pedir a correção do `advertised.listeners` da Jetson (hoje anuncia `localhost:9092`), o que dispensa a ponte `socat` no I7 e no A8.
+- Só para testes no Kafka local da Jetson: pedir a correção do `advertised.listeners` (hoje anuncia `localhost:9092`), o que dispensa a ponte `socat`.
 - Trocar o broker temporário por um broker local.

@@ -101,11 +101,22 @@ O pipeline precisa da pasta `datasetConvertidoYOLO/` na raiz do projeto. Ela **n
 - Linux: se `saidas/` ficar com dono `root`, use `sudo chown -R $USER:$USER saidas`.
 - Linux: `permission denied` ao usar `docker` significa que falta o passo 1 e sair/entrar na sessão.
 - Windows: erro `$'\r': command not found` no `run.sh` é quebra de linha do Windows. Corrija com `dos2unix run.sh`.
-- Ao publicar no Kafka, use `-n` pequeno e não deixe produtores ou consumidores rodando em segundo plano. Pare a ponte (Ctrl+C) quando terminar.
-- Erro `localhost:9092 ... Connection refused` ao publicar: a ponte não está rodando ou o container não usou `--network container:ponte`.
-- Docker no Windows sem alcançar o broker (`nc ... timed out` num container): se existir uma rede Docker na faixa `172.18.0.0/16` (por exemplo `a8_default`), remova-a com `docker network rm`.
+- Ao publicar no Kafka, use `-n` pequeno e não deixe produtores ou consumidores rodando em segundo plano.
+- Só com o broker da Jetson: erro `localhost:9092 ... Connection refused` ao publicar significa que a ponte não está rodando ou o container não usou `--network container:ponte`; e, no Windows, uma rede Docker na faixa `172.18.0.0/16` (por exemplo `a8_default`) impede alcançar o broker (remova-a com `docker network rm`).
 
-## Publicar no Kafka da Jetson
+## Publicar no Kafka da nuvem
+
+Na homologação, o I7 publica no **Kafka da nuvem** (`KAFKA_BROKER=34.66.235.91:9093`, já no `.env.example`), onde o A8 consome. Não precisa de ponte: no `.env`, ponha `PUBLICACAO_MODO=kafka` e o `SOURCE_ID` da câmera (`<CNPJ>/cam-entrada` ou `<CNPJ>/cam-saida`; `cam-entrada` sem CNPJ também vale, por compatibilidade, para não gerar erros na semana de testes de homologação) e rode como sempre:
+
+```bash
+./run.sh scripts/aplicacaoModelov5-fast+rodosol.py -n 2
+# conferir (só o que chegar com ele ligado):
+./run.sh scripts/consumidor_teste.py --ao-vivo
+```
+
+No PowerShell, use `.\run.ps1` no lugar de `./run.sh`. Confira antes se a porta abre: `Test-NetConnection 34.66.235.91 -Port 9093` (PowerShell) ou `nc -zv -w 5 34.66.235.91 9093` (Linux).
+
+## Publicar no Kafka da Jetson (só para testes)
 
 O broker fica na rede do Dcomp: `172.18.4.56:9092` por dentro, `200.17.66.56:9092` por fora (ponha o seu no `KAFKA_BROKER` do `.env`). Ele ainda anuncia `localhost:9092`, então é preciso uma **ponte** em outro terminal e rodar o container na rede dela. O `run.sh` e o `run.ps1` não fazem isso.
 
