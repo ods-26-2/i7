@@ -47,7 +47,7 @@ A 6c não tem o componente que abre e fecha a cancela. Criamos um acionamento **
 - **Cancela real:** fica simulada. A 6c não tem contrato de atuador de cancela, e não há equipamento. A interface para um driver real está pronta no A8 (`CANCELA_DRIVER`, `docs/cancela.md`).
 - **Registro de acessos:** a decisão vai só para o log. Os acessos não são usados para mais nada, e numa cancela real o resultado já é o próprio acionamento.
 - **Conferência manual de `baixa_confianca`:** não existe. Leitura abaixo de 0,9 não libera; no vídeo e no P4, o I7 nem a publica (§4).
-- **Frontend:** continua com o servidor do Expo. As imagens do backend e do frontend rodam sem root (usuário `node`).
+- **Imagens Docker:** o backend e o frontend rodam sem root (usuário `node`).
 
 ## 4. Payload do I7: 6c × nossa build
 
