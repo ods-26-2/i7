@@ -45,7 +45,7 @@ A 6c não tem o componente que abre e fecha a cancela. Criamos um acionamento **
 **Decisões de escopo da equipe** (não são pendências):
 
 - **Cancela real:** fica simulada. A 6c não tem contrato de atuador de cancela, e não há equipamento. A interface para um driver real está pronta no A8 (`CANCELA_DRIVER`, `docs/cancela.md`).
-- **Registro de acessos:** a decisão vai só para o log. Os acessos não são usados para mais nada, e numa cancela real o resultado já é o próprio acionamento.
+- **Registro de acessos:** o A8 grava cada decisão (retenção de 7 dias) e mostra um relatório de acessos para a empresa/condomínio e para os administradores, com a imagem da leitura enviada pelo I7 (retenção de 1 hora; envio opcional, ver §5).
 - **Conferência manual de `baixa_confianca`:** não existe. Leitura abaixo de 0,9 não libera; no vídeo e no P4, o I7 nem a publica (§4).
 - **Imagens Docker:** o backend e o frontend rodam sem root (usuário `node`).
 
@@ -86,6 +86,7 @@ Do lado do A8, o `uncertain` **ainda não é usado**: a decisão usa a `confiden
 4. Para conferir o que chegou ao broker: `python scripts/consumidor_teste.py --max 60`. Opções: `--novas` (só o que ainda não leu; grava a posição num `group.id` próprio) e `--ao-vivo` (só o que chegar com ele ligado). Nenhuma usa o `group.id` do A8.
 5. Broker: na homologação é o **Kafka da nuvem** (`KAFKA_BROKER=34.66.235.91:9093`, padrão do `.env.example`), sem ponte. O broker local da Jetson só serve para testes (ponte `socat`; `README.md`, seção "Acesso ao broker da Jetson").
 6. Câmera: `SOURCE_ID=<CNPJ>/cam-entrada` ou `<CNPJ>/cam-saida` (§2); `cam-entrada` sem CNPJ continua aceito, por compatibilidade, para não gerar erros na semana de testes de homologação.
+7. Imagens no relatório de acessos do A8 (opcional, só com `PUBLICACAO_MODO=kafka`): `MOSAICO_ENVIO_URL` (endereço do A8, ex.: `http://34.95.227.33:3000`; vazio = desligado) e `MOSAICO_TOKEN` (o mesmo do `backend/.env` do A8); `MOSAICO_ENVIO_LARGURA_MAX` (padrão 1280) e `MOSAICO_ENVIO_QUALIDADE` (padrão 80) ajustam o JPEG. A cada placa publicada, o I7 envia o mosaico do quadro em segundo plano (`POST /api/mosaicos/<message_id>`); o envio nunca atrasa nem impede a publicação. Passo a passo em `RODAR_NA_JETSON.md`, seção 8.
 
 > O broker é **temporário e compartilhado** por todas as squads. Use sempre `-n` pequeno (ou um trecho curto de vídeo) e não deixe processos rodando em laço.
 
