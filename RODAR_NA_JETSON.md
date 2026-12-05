@@ -156,9 +156,15 @@ MOSAICO_ENVIO_URL=http://34.95.227.33:3000
 MOSAICO_TOKEN=<token>
 ```
 
-Só vale com `PUBLICACAO_MODO=kafka`. A cada placa publicada, o I7 envia em segundo plano o mosaico do quadro
-(JPEG, até 1280 px de largura); se o A8 estiver lento ou fora do ar, a imagem é descartada e a publicação no
-Kafka continua normalmente. Antes, confira se a Jetson alcança o A8: `nc -zv -w 5 34.95.227.33 3000`.
+Só vale com `PUBLICACAO_MODO=kafka` e com o `SOURCE_ID` (passo 1) **com o CNPJ** da empresa:
+`<CNPJ>/cam-entrada` ou `<CNPJ>/cam-saida`. O A8 não mostra no relatório leituras de câmera sem CNPJ; com
+`SOURCE_ID=cam-entrada`, o I7 continua publicando no Kafka (o formato antigo segue aceito, por compatibilidade),
+mas não envia as imagens e avisa no início:
+`[MOSAICOS] envio de mosaicos desligado: SOURCE_ID 'cam-entrada' sem CNPJ (use <CNPJ>/cam-entrada); ...`.
+
+A cada placa publicada, o I7 envia em segundo plano o mosaico do quadro (JPEG, até 960 px de largura); se o
+A8 estiver lento ou fora do ar, a imagem é descartada e a publicação no Kafka continua normalmente. O A8
+guarda as imagens por 7 dias (até 2 GB). Antes, confira se a Jetson alcança o A8: `nc -zv -w 5 34.95.227.33 3000`.
 
 Para conferir, no log do I7 aparece no início `[MOSAICOS] envio ao A8 ligado: http://34.95.227.33:3000/...`
 e, no fim de cada execução, logo abaixo do resumo da publicação:

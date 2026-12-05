@@ -1,8 +1,8 @@
 """
 Envio opcional dos mosaicos do I7 ao A8 (relatório de acessos).
 
-A cada quadro com placa publicada, o I7 manda o mosaico (JPEG) ao A8, que o guarda por 1 hora e o mostra
-no relatório de acessos, ligado à leitura pelo `message_id` do evento:
+A cada quadro com placa publicada, o I7 manda o mosaico (JPEG) ao A8, que o guarda por 7 dias (até 2 GB; as
+mais antigas saem primeiro) e o mostra no relatório de acessos, ligado à leitura pelo `message_id` do evento:
 
     POST {MOSAICO_ENVIO_URL}/api/mosaicos/<message_id>
     Authorization: Bearer <MOSAICO_TOKEN>
@@ -20,14 +20,18 @@ Fila cheia ou A8 fora do ar: a imagem é descartada e contada, sem exceção. No
 Variáveis (lidas em criar_enviador, depois que o .env já foi carregado):
     MOSAICO_ENVIO_URL           endereço do A8 (ex.: http://34.95.227.33:3000); vazio = desligado
     MOSAICO_TOKEN               o mesmo MOSAICO_TOKEN do backend/.env do A8
-    MOSAICO_ENVIO_LARGURA_MAX   largura máxima da imagem enviada, em pixels (padrão 1280)
-    MOSAICO_ENVIO_QUALIDADE     qualidade do JPEG, de 1 a 100 (padrão 80)
-Só funciona com PUBLICACAO_MODO=kafka (sem evento no Kafka, o A8 não tem a leitura para ligar à imagem).
+    MOSAICO_ENVIO_LARGURA_MAX   largura máxima da imagem enviada, em pixels (padrão 960)
+    MOSAICO_ENVIO_QUALIDADE     qualidade do JPEG, de 1 a 100 (padrão 75)
+    SOURCE_ID                   precisa ter o CNPJ: <CNPJ>/cam-entrada ou <CNPJ>/cam-saida
+Só funciona com PUBLICACAO_MODO=kafka (sem evento no Kafka, o A8 não tem a leitura para ligar à imagem) e com
+SOURCE_ID com CNPJ (o A8 não mostra no relatório leituras sem CNPJ; o formato antigo, sem CNPJ, continua sendo
+publicado no Kafka, mas sem envio de mosaicos).
 
 Só usa a biblioteca padrão do Python, mais o OpenCV (já usado pelo pipeline).
 """
 import os
 import queue
+import re
 import socket
 import threading
 import time
@@ -41,8 +45,10 @@ TAMANHO_FILA = 50          # itens (message_id, JPEG) esperando o POST; com a fi
 TAMANHO_FILA_IMAGENS = 5   # mosaicos esperando a codificação (cada um ocupa alguns MB antes de virar JPEG)
 TIMEOUT_S = 5              # tempo máximo de cada POST (conexão e resposta)
 AVISAR_A_CADA = 50         # falhas e descartes: avisa no primeiro e depois a cada AVISAR_A_CADA
-LARGURA_MAX_PADRAO = 1280
-QUALIDADE_PADRAO = 80
+LARGURA_MAX_PADRAO = 960
+QUALIDADE_PADRAO = 75
+# Mesma regra do A8 (backend/src/cancela/camera.js), já sem espaços nas pontas e em minúsculas.
+SOURCE_ID_COM_CNPJ = re.compile(r"[0-9]{14}/cam-(entrada|saida)")
 
 MOTIVOS_HTTP = {
     401: "token recusado pelo A8 (confira MOSAICO_TOKEN)",
@@ -281,8 +287,9 @@ class EnviadorMosaicos:
 
 def criar_enviador(modo_publicacao: str):
     """
-    EnviadorMosaicos se MOSAICO_ENVIO_URL estiver preenchida (com PUBLICACAO_MODO=kafka e MOSAICO_TOKEN);
-    senão EnviadorNulo. Configuração incompleta gera um aviso (uma vez) e desliga o envio, sem parar o I7.
+    EnviadorMosaicos se MOSAICO_ENVIO_URL estiver preenchida (com PUBLICACAO_MODO=kafka, MOSAICO_TOKEN e
+    SOURCE_ID com CNPJ); senão EnviadorNulo. Configuração incompleta gera um aviso (uma vez) e desliga o envio,
+    sem parar o I7.
     """
     url = os.getenv("MOSAICO_ENVIO_URL", "").strip().rstrip("/")
     if not url:
@@ -298,6 +305,11 @@ def criar_enviador(modo_publicacao: str):
     if not url.lower().startswith(("http://", "https://")):
         _avisar_uma_vez(f"[MOSAICOS] envio de mosaicos desligado: MOSAICO_ENVIO_URL deve começar com "
                         f"http:// ou https:// (recebi '{url}')")
+        return EnviadorNulo()
+    source_id = os.getenv("SOURCE_ID", "cam-entrada")   # o mesmo padrão do script principal
+    if not SOURCE_ID_COM_CNPJ.fullmatch(source_id.strip().lower()):
+        _avisar_uma_vez(f"[MOSAICOS] envio de mosaicos desligado: SOURCE_ID '{source_id}' sem CNPJ "
+                        f"(use <CNPJ>/cam-entrada); o A8 não mostra no relatório leituras sem CNPJ")
         return EnviadorNulo()
     largura_max = _env_inteiro("MOSAICO_ENVIO_LARGURA_MAX", LARGURA_MAX_PADRAO, 160, 7680)
     qualidade = _env_inteiro("MOSAICO_ENVIO_QUALIDADE", QUALIDADE_PADRAO, 1, 100)
