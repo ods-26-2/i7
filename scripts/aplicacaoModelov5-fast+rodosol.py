@@ -17,6 +17,8 @@ Pipeline ALPR Personalizado:
    regras do vídeo.
 10. Vídeo (--video arquivo.mp4, trecho opcional com --inicio/--fim): processa VIDEO_QUADROS_POR_SEGUNDO quadros por segundo do vídeo
    e não republica a mesma placa enquanto ela continuar sendo lida (janela VIDEO_JANELA_REPETICAO_S).
+11. Envio opcional ao A8 do mosaico de cada quadro com placa publicada (MOSAICO_ENVIO_URL, só com
+   PUBLICACAO_MODO=kafka), em segundo plano, para o relatório de acessos (ver envio_mosaicos.py).
 """
 import argparse
 import csv
@@ -35,6 +37,7 @@ import numpy as np
 from dotenv import load_dotenv
 from fast_alpr.default_ocr import DefaultOCR
 
+from envio_mosaicos import criar_enviador
 from publicador_eventos import ConstrutorEventos, agora_utc, criar_publicador, formatar_instante
 
 # =========================== VARIÁVEIS GLOBAIS ===========================
@@ -708,36 +711,44 @@ def processar_pasta(pasta: Path, saida: Path, modelo_yolo, ocr, construtor: Cons
         escritor.writerow(["imagem", "placa_lida", "tipo_detectado", "conf_det", "conf_ocr",
                            "texto_ocr_bruto", "conf_ocr_min", "conf_ocr_por_char"])
 
-        for i, caminho in enumerate(imagens, 1):
-            img = cv2.imread(str(caminho))
-            if img is None:
-                print(f"[!] Não foi possível abrir {caminho}")
-                continue
-            capturado_em = agora_utc()  # instante da captura (aqui: leitura da imagem do disco)
+        enviador = criar_enviador(PUBLICACAO_MODO)   # envio opcional dos mosaicos ao A8 (MOSAICO_ENVIO_URL)
+        try:
+            for i, caminho in enumerate(imagens, 1):
+                img = cv2.imread(str(caminho))
+                if img is None:
+                    print(f"[!] Não foi possível abrir {caminho}")
+                    continue
+                capturado_em = agora_utc()  # instante da captura (aqui: leitura da imagem do disco)
 
-            caixas, crops, resultados, extras, _, _ = processar_quadro(
-                img, caminho.name, i - 1, capturado_em, modelo_yolo, ocr, construtor, publicador)
+                caixas, crops, resultados, extras, publicacao, ids_eventos = processar_quadro(
+                    img, caminho.name, i - 1, capturado_em, modelo_yolo, ocr, construtor, publicador)
 
-            mosaico = juntar(desenhar_deteccoes(img, caixas),
-                             montar_painel(crops, resultados))
-            
-            # Salva o mosaico
-            cv2.imwrite(str(saida / f"{caminho.stem}_mosaico.jpg"), mosaico)
+                mosaico = juntar(desenhar_deteccoes(img, caixas),
+                                 montar_painel(crops, resultados))
 
-            for (placa, conf_ocr, tipo, conf_det), (bruto, conf_min, confs_txt) in zip(resultados, extras):
-                escritor.writerow([caminho.name, placa, tipo, f"{conf_det:.3f}", f"{conf_ocr:.3f}",
-                                   bruto, f"{conf_min:.3f}", confs_txt])
+                # Salva o mosaico
+                cv2.imwrite(str(saida / f"{caminho.stem}_mosaico.jpg"), mosaico)
+                if enviador.ativo and "sim" in publicacao:
+                    enviador.enviar(mosaico, ids_eventos)   # em segundo plano: não atrasa a publicação
 
-            print(f"[{i}/{len(imagens)}] {caminho.name} -> {[r[0] for r in resultados]}")
+                for (placa, conf_ocr, tipo, conf_det), (bruto, conf_min, confs_txt) in zip(resultados, extras):
+                    escritor.writerow([caminho.name, placa, tipo, f"{conf_det:.3f}", f"{conf_ocr:.3f}",
+                                       bruto, f"{conf_min:.3f}", confs_txt])
 
-            if MOSTRAR_JANELA:
-                cv2.imshow("Deteccao YOLO + Fast-ALPR OCR", mosaico)
-                if cv2.waitKey(0) & 0xFF in (ord("q"), 27):
-                    interrompido = True
-                    break
+                print(f"[{i}/{len(imagens)}] {caminho.name} -> {[r[0] for r in resultados]}")
+
+                if MOSTRAR_JANELA:
+                    cv2.imshow("Deteccao YOLO + Fast-ALPR OCR", mosaico)
+                    if cv2.waitKey(0) & 0xFF in (ord("q"), 27):
+                        interrompido = True
+                        break
+        finally:
+            enviador.encerrar()
 
     print(f"Resultados desta pasta salvos em: {saida}")
     print(f"Publicação: {publicador.resumo()}")
+    if enviador.resumo():
+        print(enviador.resumo())
     return interrompido
 
 
@@ -783,6 +794,7 @@ def processar_quadros(quadros, saida: Path, config: dict, modelo_yolo, ocr, cons
             escritor.writerow(["quadro", "tempo_s", "placa_lida", "tipo_detectado", "conf_det", "conf_ocr",
                                "texto_ocr_bruto", "conf_ocr_min", "conf_ocr_por_char", "publicado",
                                "capturado_em", "message_id", "mosaico"])
+        enviador = criar_enviador(PUBLICACAO_MODO)   # envio opcional dos mosaicos ao A8 (MOSAICO_ENVIO_URL)
         try:
             for numero, tempo, img in quadros:
                 if limite is not None and processados >= limite:
@@ -803,6 +815,7 @@ def processar_quadros(quadros, saida: Path, config: dict, modelo_yolo, ocr, cons
                 repetidas += publicacao.count("repetida")
                 baixas += publicacao.count("baixa_confianca")
                 nome_mosaico = ""
+                mosaico = None
                 if SALVAR_MOSAICOS == "todos" or (SALVAR_MOSAICOS == "publicados" and "sim" in publicacao):
                     if acumular:   # nome único: data/hora UTC da captura + placas publicadas + quadro
                         placas = "-".join(r[0] for r, p in zip(resultados, publicacao) if p == "sim") or "sem_evento"
@@ -812,6 +825,10 @@ def processar_quadros(quadros, saida: Path, config: dict, modelo_yolo, ocr, cons
                     mosaico = juntar(desenhar_deteccoes(img, caixas), montar_painel(crops, resultados))
                     cv2.imwrite(str(saida / nome_mosaico), mosaico)
                     mosaicos += 1
+                if enviador.ativo and "sim" in publicacao:
+                    if mosaico is None:   # SALVAR_MOSAICOS=nenhum: monta o mosaico só para o envio
+                        mosaico = juntar(desenhar_deteccoes(img, caixas), montar_painel(crops, resultados))
+                    enviador.enviar(mosaico, ids_eventos)   # em segundo plano: não atrasa a publicação
                 for (placa, conf_ocr, tipo, conf_det), (bruto, conf_min, confs_txt), pub, id_evento in zip(
                         resultados, extras, publicacao, ids_eventos):
                     escritor.writerow([numero, f"{tempo_atual:.2f}", placa, tipo, f"{conf_det:.3f}",
@@ -823,11 +840,15 @@ def processar_quadros(quadros, saida: Path, config: dict, modelo_yolo, ocr, cons
                                   for r, p in zip(resultados, publicacao)))
         except KeyboardInterrupt:
             print("\nInterrompido (Ctrl+C). Gravando o que já foi lido...")
+        finally:
+            enviador.encerrar()
 
     print(f"{processados} quadro(s) processado(s), {com_placa} com placa. Não publicadas: {repetidas} por repetição "
           f"(janela de {VIDEO_JANELA_REPETICAO_S:g} s), {baixas} por baixa confiança (< {VIDEO_CONFIANCA_MINIMA:g}).")
     print(f"Mosaicos salvos ({SALVAR_MOSAICOS}): {mosaicos}. Resultados em: {saida}")
     print(f"Publicação: {publicador.resumo()}")
+    if enviador.resumo():
+        print(enviador.resumo())
 
 
 def processar_video(caminho: Path, saida: Path, modelo_yolo, ocr, construtor: ConstrutorEventos,
