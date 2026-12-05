@@ -144,6 +144,35 @@ procure a placa ou o `message_id` no CSV e abra o mosaico indicado. Com `SALVAR_
 (padrão), só as leituras publicadas geram mosaico; `todos` salva todo quadro com placa, e enche o disco
 mais rápido.
 
+## 8. Enviar as imagens ao relatório do A8 (opcional)
+
+O A8 mostra um relatório de acessos com a imagem de cada leitura. Para o I7 enviar essas imagens, acrescente
+ao `.env` do I7 (ou ao `inf_a8.env` da build `inf_a8` do P3):
+
+```dotenv
+# endereço do A8 da nuvem (vazio = não envia)
+MOSAICO_ENVIO_URL=http://34.95.227.33:3000
+# o mesmo MOSAICO_TOKEN do backend/.env do A8 (o squad VER-5 informa)
+MOSAICO_TOKEN=<token>
+```
+
+Só vale com `PUBLICACAO_MODO=kafka`. A cada placa publicada, o I7 envia em segundo plano o mosaico do quadro
+(JPEG, até 1280 px de largura); se o A8 estiver lento ou fora do ar, a imagem é descartada e a publicação no
+Kafka continua normalmente. Antes, confira se a Jetson alcança o A8: `nc -zv -w 5 34.95.227.33 3000`.
+
+Para conferir, no log do I7 aparece no início `[MOSAICOS] envio ao A8 ligado: http://34.95.227.33:3000/...`
+e, no fim de cada execução, logo abaixo do resumo da publicação:
+
+```
+Mosaicos enviados ao A8: 5 (falhas: 0, descartados: 0)
+```
+
+Os problemas aparecem como `[MOSAICOS] falha ao enviar ao A8 ...` (na primeira falha e depois a cada 50):
+`HTTP 401, token recusado pelo A8` (confira o `MOSAICO_TOKEN`), `HTTP 503, recebimento de mosaicos desligado
+no A8` ou `A8 inacessível` (endereço ou rede). Na execução contínua (passo 7), a linha `Mosaicos enviados ao A8`
+só sai quando o I7 termina sozinho ou com Ctrl+C (não com `docker stop`); enquanto ele roda, confira no
+relatório do A8.
+
 ## Problemas comuns
 
 | Sintoma | O que fazer |
